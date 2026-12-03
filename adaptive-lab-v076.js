@@ -2,7 +2,7 @@
 'use strict';
 const $=id=>document.getElementById(id),M=RiftMovement,Q=RiftQueue,C=RiftCore,v=$('video'),cycle=new RiftAdaptiveCycle.Cycle(),tracker=cycle.tracker;
 const sampleCanvas=document.createElement('canvas');sampleCanvas.width=M.W;sampleCanvas.height=M.H;const g=sampleCanvas.getContext('2d',{willReadFrequently:true});
-let stream=null,opening=false,epoch=0,lastStamp=null,geometry=null,lastFrame=null,trace=[],eventLines=[],lastPhase='',lastLog=0,samples=0,firstAt=0,lastHudAt=-Infinity,callback=null,callbackKind=null,lastGreen={},seenAmbiguous=0,sessionSaved=0,ambiguousTotal=0,scanWork=0,trackWork=0,scanN=0,trackN=0,storageMs=0;
+let stream=null,opening=false,epoch=0,lastStamp=null,geometry=null,lastFrame=null,trace=[],eventLines=[],lastPhase='',lastLog=0,samples=0,firstAt=0,lastHudAt=-Infinity,callback=null,callbackKind=null,lastGreen={},seenAmbiguous=0,sessionSaved=0,ambiguousTotal=0,scanWork=0,trackWork=0,scanN=0,trackN=0,storageMs=0,scanWatchAt=0,grabMs=0;
 let db=null,jobs=[],pendingStore=null,saving=false,clearing=false,worker=null,processing=false,workerPaused=false,active=true,reviewId=null,reviewURL=null,releaseLock=null;
 const status=(t,phase='neutral')=>{const n=$('state');if(n.textContent!==t)n.textContent=t;n.dataset.phase=phase;};
 const state=t=>status(t),work=t=>$('workerState').textContent=t,track=()=>stream?.getVideoTracks()[0];
@@ -17,7 +17,7 @@ function controls(){
  $('resume').disabled=!db||processing||clearing;$('export').disabled=!db||!jobs.length||clearing;$('clearHistory').disabled=!db||opening||b||clearing||!jobs.length;
  for(const node of document.querySelectorAll('[data-adjust],#zoneDefaults'))node.disabled=b||clearing;
 }
-function reset(reason){cycle.reset();lastGreen={};seenAmbiguous=0;lastFrame=null;lastStamp=null;lastPhase='';samples=0;firstAt=0;lastHudAt=-Infinity;scanWork=trackWork=scanN=trackN=0;log('reset',{reason});draw(null);syncCount();controls();}
+function reset(reason){cycle.reset();lastGreen={};seenAmbiguous=0;lastFrame=null;lastStamp=null;lastPhase='';samples=0;firstAt=0;lastHudAt=-Infinity;scanWork=trackWork=scanN=trackN=0;scanWatchAt=0;log('reset',{reason});draw(null);syncCount();controls();}
 function stop(force=false){if(!force&&busy())return;cancelSampling();epoch++;stream?.getTracks().forEach(t=>t.stop());stream=null;v.srcObject=null;opening=false;geometry=null;if(!force)reset('camera stopped');status('Camera stopped · OCR may continue.');controls();}
 function geometryChanged(){if(cycle.mode==='scanning'){const b=cycle.finalize(performance.now());if(b)void persist(b);else cycle.mode='paused';}else if(cycle.mode!=='saving')reset('native camera dimensions changed');status('Camera dimensions changed · check alignment.');}
 function region(){
@@ -79,7 +79,7 @@ function tick(now,meta){
 function canvas(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
 function cropZone(z,width){const r=region(),x=r.x+z.x*r.w/M.W,y=r.y+z.y*r.h/M.H,w=z.w*r.w/M.W,h=z.h*r.h/M.H;const c=canvas(Math.max(1,Math.round(width||w)),Math.max(1,Math.round((width||w)*h/w)));c.getContext('2d').drawImage(v,x,y,w,h,0,0,c.width,c.height);return c;}
 function quality(c){const w=Math.min(320,c.width),h=Math.max(3,Math.round(c.height*w/c.width)),p=canvas(w,h),ctx=p.getContext('2d',{willReadFrequently:true});ctx.drawImage(c,0,0,w,h);const a=ctx.getImageData(0,0,w,h).data;let s=0;for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=(y*w+x)*4;s+=Math.abs(4*a[i]-a[i-4]-a[i+4]-a[i-4*w]-a[i+4*w]);}return s/Math.max(1,(w-2)*(h-2));}
-function grab(){const id=cropZone(M.zones.id),art=cropZone(M.zones.art,240),thumb=cropZone(RiftAdaptiveMotion.card,180);return {id,art,thumb,sharp:quality(id)};}
+function grab(){const started=performance.now(),id=cropZone(M.zones.id),art=cropZone(M.zones.art,240),thumb=cropZone(RiftAdaptiveMotion.card,180),sharp=quality(id);grabMs=performance.now()-started;scanWork+=grabMs;scanN++;return {id,art,thumb,sharp};}
 function blob(c,type='image/png',q){return new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(Error('Image encoding failed')),type,q));}
 async function persist(batch){
  if(saving||!batch||clearing)return;saving=true;controls();const started=performance.now();status('SAVING · Wait for image receipt','saving');
@@ -104,10 +104,10 @@ function sample(now,meta){
  const began=performance.now(),r=region();if(!r)return;if(!geometry||r.vw!==geometry.vw||r.vh!==geometry.vh)layout();if(cycle.mode==='saving')return;
  g.drawImage(v,r.x,r.y,r.w,r.h,0,0,M.W,M.H);const data=g.getImageData(0,0,M.W,M.H).data,p=new Uint8Array(M.W*M.H);
  for(let i=0;i<p.length;i++)p[i]=.299*data[i*4]+.587*data[i*4+1]+.114*data[i*4+2];
- lastFrame={w:M.W,h:M.H,p};const before=cycle.mode;let out;
+ lastFrame={w:M.W,h:M.H,p};const before=cycle.mode;let out;grabMs=0;
  try{out=cycle.step(lastFrame,now,key,grab);}catch(e){const b=cycle.finalize(now);if(b)void persist(b);else{cycle.mode='paused';status('SCAN PAUSED · '+e.message);}log('capture error',{message:e.message});controls();return;}
  if(!out)return;const ms=performance.now()-began;if(!samples)firstAt=now;samples++;
- if(before==='tracking'){trackWork+=ms;trackN++;}else if(before==='scanning'){scanWork+=ms;scanN++;}
+ if(before==='tracking'){trackWork+=Math.max(0,ms-grabMs);trackN++;}if(cycle.mode==='scanning'&&!scanWatchAt)scanWatchAt=performance.now();else if(cycle.mode!=='scanning')scanWatchAt=0;
  const result=out.tracking;
  if(result){
   draw(result.event?null:result);const detail={phase:result.phase,outer:result.motion.outer,inner:result.motion.inner,outline:result.outline.score,incoming:result.incoming,episode:result.episode,still:result.still,change:result.change};
@@ -123,7 +123,7 @@ function sample(now,meta){
  controls();
 }
 $('start').onclick=start;$('stop').onclick=()=>stop();
-$('arm').onclick=()=>{if(!lastFrame||$('arm').disabled)return;if(cycle.mode==='tracking'&&!confirm('Only scan again if a different physical card is presented. Continue?'))return;if(cycle.begin('manual')){log('manual scan');status('SCANNING · Hold card aligned','scanning');controls();}};
+$('arm').onclick=()=>{if(!lastFrame||$('arm').disabled)return;if(cycle.mode==='tracking'&&!confirm('Only scan again if a different physical card is presented. Continue?'))return;if(cycle.begin('manual')){scanWatchAt=performance.now();log('manual scan');status('SCANNING · Hold card aligned','scanning');controls();}};
 $('retryStore').onclick=()=>{if(cycle.pending)void persist(cycle.pending);};
 $('focus').onclick=async()=>{const t=track();if(!t||$('focus').disabled)return;opening=true;controls();try{const c=t.getConstraints(),m=t.getCapabilities?.().focusMode||[];if(m.includes('single-shot'))await t.applyConstraints({...c,advanced:[{focusMode:'single-shot'}]});if(m.includes('continuous'))await t.applyConstraints({...c,advanced:[{focusMode:'continuous'}]});status('Autofocus requested. Align first card.');}catch(e){status('Focus error: '+e.message);}finally{opening=false;controls();}};
 function showZone(){const name=$('zoneSelect').value,z=M.zones[name];$('zoneInfo').textContent=name.toUpperCase()+' · X '+z.x+' · Y '+z.y+' · Width '+z.w+' · Height '+z.h;}
@@ -218,5 +218,7 @@ window.addEventListener('beforeunload',e=>{if(busy()){e.preventDefault();e.retur
 window.addEventListener('pagehide',()=>{active=false;stop(true);closeReview();releaseLock?.();});
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
 async function init(){if(!navigator.locks){status('Adaptive Lab requires browser tab locking. Try Chrome.');return;}try{await navigator.locks.request('riftscan-adaptive-lab-v1',{ifAvailable:true},async lock=>{if(!lock){status('Adaptive Lab open in another tab. Close it and reload.');return;}db=await Q.open();const recovered=await Q.restore(db);await refresh();status('Storage ready · '+recovered+' interrupted jobs restored. Start camera.');controls();void pump();if(!active){db.close();return;}await new Promise(resolve=>{releaseLock=resolve;});db.close();});}catch(e){status('Queue unavailable: '+e.message);db=null;controls();}}
+// If camera callbacks stop mid-burst, retain already acquired frames rather than hang.
+setInterval(()=>{if(cycle.mode!=='scanning'){scanWatchAt=0;return;}if(!scanWatchAt)scanWatchAt=performance.now();if(performance.now()-scanWatchAt<1100)return;const b=cycle.finalize(performance.now());scanWatchAt=0;if(b)void persist(b);else{cycle.mode='paused';status('SCAN PAUSED · No usable camera frame. Reopen camera or try Scan card.');controls();}},250);
 draw(null);controls();void init();
 })();
