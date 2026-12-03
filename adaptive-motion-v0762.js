@@ -127,19 +127,21 @@ function samePose(ref,f){
   const error=poseScore(ref,f,dx,dy,angle,scale);
   if(error<best.error)best={error,dx,dy,angle,scale};
  }
- // Fast integer translation first, including odd shifts; no new allocations per point.
+ test(0,0);if(best.error<=.10)return best;
  for(let y=-10;y<=10;y+=2)for(let x=-10;x<=10;x+=2)test(x,y);
  let b={...best};
  for(let y=b.dy-1;y<=b.dy+1;y++)for(let x=b.dx-1;x<=b.dx+1;x++)test(x,y);
- if(best.error<=.16)return best;
- // Search combined small tilt/scale at a coarse stride, then refine translation.
- for(const angle of [-.052,0,.052])for(const scale of [.96,1,1.04]){
+ if(best.error<=.14)return best;
+ // Only invoked on proposed transitions. Search nearby affine poses, with
+ // half-step refinement so mixed small tilt and scale do not hide the old card.
+ for(const angle of [0,-.026,.026,-.052,.052])for(const scale of [1,.98,1.02,.96,1.04]){
   if(angle===0&&scale===1)continue;
-  for(let y=-8;y<=8;y+=4)for(let x=-8;x<=8;x+=4)test(x,y,angle,scale);
+  for(let y=-10;y<=10;y+=2)for(let x=-10;x<=10;x+=2)test(x,y,angle,scale);
+  if(best.error<=.10)return best;
  }
  b={...best};
- for(let y=b.dy-3;y<=b.dy+3;y++)for(let x=b.dx-3;x<=b.dx+3;x++)test(x,y,b.angle,b.scale);
- return best.error<=.20?best:null;
+ for(let y=b.dy-1;y<=b.dy+1;y+=.5)for(let x=b.dx-1;x<=b.dx+1;x+=.5)for(const angle of [b.angle-.013,b.angle,b.angle+.013])for(const scale of [b.scale-.01,b.scale,b.scale+.01])test(x,y,angle,scale);
+ return best.error<=.22?best:null;
 }
 function publicTrack(t){if(!t)return null;const {template,...rest}=t;return rest;}
 class MotionTracker{
@@ -192,7 +194,9 @@ class MotionTracker{
   let event=null,handoff=null,drift=null;
   const crossing=edgeHandoff(this.incoming,e),replacement=this.still>=2&&newCenter;
   // Veto before arm() can overwrite the last saved reference.
-  if((crossing||replacement)&&!e?.oldFar)drift=samePose(this.poseRef,f);
+  if(crossing||replacement)drift=samePose(this.poseRef,f);
+  // An incoming card may cross the edge while the original center is unchanged.
+  if(crossing&&!replacement&&drift&&Math.hypot(drift.dx,drift.dy)<1&&Math.abs(drift.angle)<.013&&Math.abs(drift.scale-1)<.01)drift=null;
   if(drift){
    this.driftVetoes++;this.episode=null;this.incoming=null;this.matches=null;this.still=0;this.phase='same card / camera drift';
   }else if(crossing){
