@@ -114,7 +114,7 @@ class MotionTracker{
   // Search only during a transition, more frequently at its beginning to
   // avoid missing a brief displacement. The old reference is never overwritten here.
   const interval=e&&!e.oldFar&&e.observations<=3?28:75;
-  if(e&&!same&&((m.active&&now-this.lastMatchAt>=Math.max(50,interval))||!this.matches||this.still===2)){
+  if(e&&!same&&((m.active&&now-this.lastMatchAt>=interval)||!this.matches||this.still===2)){
    this.matches=matching(this.anchor,f,this.matches);this.lastMatchAt=now;this.detailRuns++;
    e.oldOffset=this.matches.dist>=8;e.oldMoved||=e.oldOffset;e.oldFar||=this.matches.dist>=18;e.oldLost||=e.oldMoved&&!this.matches.coherent;
   }else if(same){this.matches={art:{dx:0,dy:0,error:change.art},id:{dx:0,dy:0,error:change.id},dist:0};if(e)e.oldOffset=false;}
