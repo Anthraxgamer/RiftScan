@@ -21,7 +21,8 @@ class Cycle{
  }
  startSeek(f,now,signal){
   this.mode='seeking';this.handoffs++;
-  this.seek={started:now,previous:f,stable:0,changed:false,signal,checks:0};
+  const d=M.describe(f),old=this.tracker.anchor;
+  this.seek={started:now,previous:f,stable:0,changed:M.error(old.art,d.art)>=.62||M.error(old.id,d.id)>=.62,signal,checks:0,checked:false};
  }
  cancelSeek(f,now,reason){
   this.cancelledHandoffs++;this.seek=null;this.mode='tracking';
@@ -35,15 +36,15 @@ class Cycle{
   const same=art<.32&&id<.32;
   const changed=art>=.85||id>=.85||art>=.62&&id>=.28||id>=.62&&art>=.28;
   const previous=t.previous;t.previous=f;t.changed||=changed;
-  t.stable=compatible(previous,f)?t.stable+1:0;
+  if(compatible(previous,f))t.stable++;else{t.stable=0;t.checked=false;}
   const outline=A.outline(f).score,oldOutline=this.tracker.anchorOutline.score;
   // If the saved card was already poorly aligned, do not demand edges it never had.
   const aligned=oldOutline<2||outline>=Math.max(1,oldOutline-1);
   const info={elapsed:Math.round(now-t.started),stable:t.stable,same,changed,aligned,outline,art,id};
   if(same&&t.changed&&t.stable>=2)return {...this.cancelSeek(f,now,'original appearance returned'),seekInfo:info};
   if(now-t.started>=1100)return {...this.cancelSeek(f,now,'center search expired'),seekInfo:info};
-  if(t.stable===2&&changed&&aligned&&usable(f)){
-   t.checks++;
+  if(t.stable>=2&&!t.checked&&changed&&aligned&&usable(f)){
+   t.checked=true;t.checks++;
    if(!A.oldDisplaced(old,f)){
     const latency=now-t.started;
     this.begin('incoming / center handoff');
