@@ -30,7 +30,7 @@ class Cycle{
   if(this.mode==='scanning')return this.collect(f,now,stamp,grab);
   return {};
  }
- acknowledge(){if(this.mode!=='saving'||!this.pending)return false;const batch=this.pending;this.pending=null;this.captured++;this.captureMs+=batch.captureMs;if(!this.tracker.arm(batch.reference)){this.mode='paused';return false;}this.mode='tracking';return true;}
+ acknowledge(){if(this.mode!=='saving'||!this.pending)return false;const batch=this.pending;this.pending=null;this.captured++;this.captureMs+=batch.captureMs;if(!this.tracker.arm(batch.reference)){this.mode='paused';return false;}this.tracker.lastTime=null;this.mode='tracking';return true;}
 }
 const api={Cycle,usable,compatible};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.RiftAdaptiveCycle=api;
